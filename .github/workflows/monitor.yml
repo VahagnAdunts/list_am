@@ -6,14 +6,24 @@ on:
 permissions:
   contents: write
 
+# Never run two monitors at once: the first agency snapshot can take longer
+# than the gap between runs.
+concurrency:
+  group: listam-monitor
+  cancel-in-progress: false
+
 jobs:
   monitor:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 45
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # Latest commit, not the one from when the run was queued; otherwise
+          # a run that waited would use old IDs and send duplicates.
+          ref: main
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -42,10 +52,10 @@ jobs:
         if: always()
         run: |
           git pull --rebase --autostash origin main || true
-          if [[ -n "$(git status --porcelain listam_listings.json listam_category_56_ids.json)" ]]; then
+          if [[ -n "$(git status --porcelain listam_listings.json listam_category_56_ids.json listam_category_60_agency_ids.json)" ]]; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add listam_listings.json listam_category_56_ids.json
+            git add listam_listings.json listam_category_56_ids.json listam_category_60_agency_ids.json
             git commit -m "Add new list.am listing id(s) [skip ci]"
             git push
           else

@@ -1,33 +1,38 @@
 # list.am apartment monitor
 
 Small monitor for detecting new listings on list.am and sending a notification
-about each one. By default it monitors both sale and rent categories:
+about each one. By default it monitors these pages (`cmtype=0` is owners,
+`cmtype=1` is agencies):
 
 ```text
 sell: https://www.list.am/category/62/1?n=8&cmtype=0
 rent: https://www.list.am/category/56/1?n=8&cmtype=0
+sell-agency: https://www.list.am/category/60/1?n=8&cmtype=1&crc=1
 ```
 
 Listing IDs that have already been seen are stored separately:
 
 - `listam_listings.json` for `sell`
 - `listam_category_56_ids.json` for `rent`
+- `listam_category_60_agency_ids.json` for `sell-agency`
 
 On every run the script:
 
 1. Downloads the page.
 2. Parses out every `/item/<id>` link.
 3. Compares the IDs to the ones in storage.
-4. For each new ID, sends a notification starting with `sell` or `rent`.
+4. For each new ID, sends a notification starting with its
+   category (`sell`, `rent` or `sell-agency`).
 5. Saves only the IDs whose notification succeeded, so failures will retry.
 
 ## Local usage
 
 ```bash
-python3 monitor_listam.py                    # monitor both categories
+python3 monitor_listam.py                    # monitor all categories
 python3 monitor_listam.py --dry-run          # find new IDs, do not write or notify
 python3 monitor_listam.py --category rent    # monitor only rentals
 python3 monitor_listam.py --category sell    # monitor only sales
+python3 monitor_listam.py --category sell-agency  # monitor only agency sales
 python3 monitor_listam.py --fetcher browser  # force headless Chrome
 python3 monitor_listam.py --html-file page.html  # parse a saved HTML file
 ```
@@ -108,15 +113,17 @@ script on a residential IP (e.g. your own machine via `launchd` or `cron`).
 
 | Variable / flag | Default | Notes |
 |---|---|---|
-| `LISTAM_CATEGORY` / `--category` | `all` | `all`, `sell`, or `rent`. |
+| `LISTAM_CATEGORY` / `--category` | `all` | `all`, `sell`, `rent`, or `sell-agency`. |
 | `LISTAM_SELL_URL` / `--sell-url` | category 62 URL | Sale page to monitor. |
 | `LISTAM_RENT_URL` / `--rent-url` | category 56 URL | Rent page to monitor. |
+| `LISTAM_SELL_AGENCY_URL` / `--sell-agency-url` | category 60 URL | Agency sale page to monitor. |
 | `LISTAM_URL` / `--url` | — | Legacy single URL override for the sell category. |
 | `LISTAM_FETCHER` / `--fetcher` | `auto` | `auto`, `curl_cffi`, `urllib`, `curl`, `browser`. |
 | `LISTAM_BROWSER_BINARY` / `--browser-binary` | autodetect | Path to a Chromium-based browser. |
 | `LISTAM_STORAGE` / `--storage` | `local` | `local` or `github`. |
 | `LISTAM_IDS_PATH` / `--ids-file` | `listam_listings.json` | Used by `local` storage. |
 | `LISTAM_RENT_IDS_PATH` / `--rent-ids-file` | `listam_category_56_ids.json` | Used by `local` storage for rent listings. |
+| `LISTAM_SELL_AGENCY_IDS_PATH` / `--sell-agency-ids-file` | `listam_category_60_agency_ids.json` | Used by `local` storage for agency listings. |
 | `GITHUB_REPO` / `--github-repo` | — | `owner/name`. Required for `github` storage. |
 | `GITHUB_PATH` / `--github-path` | `listam_listings.json` | Path of the JSON inside the repo. |
 | `GITHUB_BRANCH` / `--github-branch` | `main` | Branch to read from and commit to. |
@@ -135,11 +142,12 @@ phone:
 
 - **Cold-start bootstrap.** If storage has 0 known IDs, the script saves the
   current page snapshot and exits without notifying. The next run only
-  reports listings that appear after this snapshot.
+  reports listings that appear after this snapshot. For `sell-agency` the
+  snapshot covers every page, so the first run takes several minutes.
 - **Safety cap.** If more than `LISTAM_MAX_NEW_PER_RUN` listings look new
   (default 30), the run aborts before sending any notifications. Investigate,
   then either raise the cap, write a snapshot manually, or rerun with
-  `--max-new-per-run 0`.
+  `--max-new-per-run 0`. The cap does not apply to `sell-agency`.
 
 ## Exit codes
 
