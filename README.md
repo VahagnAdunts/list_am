@@ -142,8 +142,7 @@ phone:
 
 - **Cold-start bootstrap.** If storage has 0 known IDs, the script saves the
   current page snapshot and exits without notifying. The next run only
-  reports listings that appear after this snapshot. For `sell-agency` the
-  snapshot covers every page, so the first run takes several minutes.
+  reports listings that appear after this snapshot.
 - **Safety cap.** If more than `LISTAM_MAX_NEW_PER_RUN` listings look new
   (default 30), the run aborts before sending any notifications. Investigate,
   then either raise the cap, write a snapshot manually, or rerun with

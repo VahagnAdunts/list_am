@@ -6,8 +6,7 @@ on:
 permissions:
   contents: write
 
-# Never run two monitors at once: the first agency snapshot can take longer
-# than the gap between runs.
+# Never run two monitors at once, so no listing is sent twice.
 concurrency:
   group: listam-monitor
   cancel-in-progress: false
@@ -15,7 +14,7 @@ concurrency:
 jobs:
   monitor:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 10
 
     steps:
       - name: Checkout

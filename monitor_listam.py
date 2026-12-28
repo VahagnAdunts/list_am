@@ -30,7 +30,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Iterable, Protocol, Sequence
 from urllib.error import HTTPError, URLError
-from urllib.parse import urljoin, urlsplit, urlunsplit
+from urllib.parse import urljoin
 from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
 
@@ -42,11 +42,6 @@ ROOT = Path(__file__).resolve().parent
 DEFAULT_LOCAL_IDS_FILE = ROOT / "listam_listings.json"
 DEFAULT_RENT_IDS_FILE = ROOT / "listam_category_56_ids.json"
 DEFAULT_SELL_AGENCY_IDS_FILE = ROOT / "listam_category_60_agency_ids.json"
-
-# Limits for the one-time crawl that records every existing listing.
-SNAPSHOT_MAX_PAGES = 300
-SNAPSHOT_PAGE_DELAY = 2.0
-SNAPSHOT_ATTEMPTS = 3
 
 DEFAULT_HEADERS: dict[str, str] = {
     "User-Agent": (
@@ -105,9 +100,6 @@ class MonitoredCategory:
     label: str
     url: str
     ids_path: Path
-    # On cold start, record the listings of every page instead of only the
-    # first, so an old listing that is bumped to page 1 is not seen as new.
-    snapshot_all_pages: bool = False
     # Overrides Config.max_new_per_run when set (0 disables the cap).
     max_new_per_run: int | None = None
 
@@ -713,15 +705,13 @@ def build_categories(args: argparse.Namespace) -> list[MonitoredCategory]:
             label=CATEGORY_SELL_AGENCY,
             url=args.sell_agency_url,
             ids_path=args.sell_agency_ids_file,
-            snapshot_all_pages=True,
             # Agencies post a lot, and hitting the cap would block this
-            # category for good. The full snapshot already prevents a flood.
+            # category for good. The stored IDs already prevent a flood.
             max_new_per_run=0,
         ),
     }
 
     if args.category == CATEGORY_ALL:
-        # Agencies go last so a failure there cannot hold up owner listings.
         return [
             configured[CATEGORY_SELL],
             configured[CATEGORY_RENT],
@@ -786,56 +776,15 @@ def monitor(config: Config) -> int:
     exit_code = 0
 
     for category in config.categories:
-        category_exit_code = monitor_category(config, category, notifier)
+        try:
+            category_exit_code = monitor_category(config, category, notifier)
+        except Exception as error:  # noqa: BLE001 - still check the other categories
+            print(f"Error in {category.label}: {error}", file=sys.stderr)
+            category_exit_code = 1
         if category_exit_code != 0 and exit_code == 0:
             exit_code = category_exit_code
 
     return exit_code
-
-
-def page_url(url: str, page: int) -> str:
-    """Return `url` pointing at another page: /category/60/1 -> /category/60/2."""
-    parts = urlsplit(url)
-    segments = parts.path.strip("/").split("/")
-    index = segments.index("category") + 2
-    return urlunsplit(parts._replace(path="/" + "/".join([*segments[:index], str(page)])))
-
-
-def crawl_remaining_ids(
-    config: Config, category: MonitoredCategory, first_page_ids: list[str]
-) -> list[str]:
-    """Collect listing IDs from page 2 onwards, until a page adds nothing new.
-
-    Raises if a page cannot be fetched, so that an incomplete snapshot is never
-    saved (the listings it missed would later be reported as new).
-    """
-    ids = dict.fromkeys(first_page_ids)
-    for page in range(2, SNAPSHOT_MAX_PAGES + 1):
-        url = page_url(category.url, page)
-        for attempt in range(1, SNAPSHOT_ATTEMPTS + 1):
-            time.sleep(SNAPSHOT_PAGE_DELAY * attempt)
-            try:
-                content = fetch_html(
-                    url,
-                    fetcher=config.fetcher,
-                    browser_binary=config.browser_binary,
-                    proxy_url=config.proxy_url,
-                )
-                break
-            except RuntimeError as error:
-                if "HTTP Error 404" in str(error):  # past the last page
-                    return list(ids)
-                if attempt == SNAPSHOT_ATTEMPTS:
-                    raise
-
-        before = len(ids)
-        ids.update(dict.fromkeys(item.id for item in parse_listings(content, url)))
-        print(f"Snapshot page {page}: {len(ids) - before} more, {len(ids)} total", flush=True)
-        if len(ids) == before:
-            return list(ids)
-
-    print(f"Snapshot stopped at the {SNAPSHOT_MAX_PAGES}-page limit.", file=sys.stderr)
-    return list(ids)
 
 
 def monitor_category(config: Config, category: MonitoredCategory, notifier: Notifier) -> int:
@@ -881,7 +830,7 @@ def monitor_category(config: Config, category: MonitoredCategory, notifier: Noti
 
     if not known_id_set:
         print(
-            "Storage is empty (cold start). Saving snapshot of current IDs "
+            "Storage is empty (cold start). Saving snapshot of current page IDs "
             "without sending notifications. The next run will only notify on "
             "listings that appear after this snapshot.",
             file=sys.stderr,
@@ -890,8 +839,6 @@ def monitor_category(config: Config, category: MonitoredCategory, notifier: Noti
             print("Dry run enabled; snapshot was not written.")
             return 0
         all_ids = [listing.id for listing in listings]
-        if category.snapshot_all_pages and not config.html_file:
-            all_ids = crawl_remaining_ids(config, category, all_ids)
         storage.write(all_ids, message="Bootstrap list.am listing IDs snapshot")
         print(f"Saved {len(all_ids)} ID(s) via {config.storage} as cold-start snapshot.")
         return 0
